@@ -1,0 +1,77 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AppointmentStatus {
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+}
+
+enum InvoiceStatus {
+  PAID
+  PENDING
+}
+
+model Patient {
+  id           String        @id @default(uuid())
+  name         String
+  age          Int
+  gender       String
+  phone        String        @unique
+  email        String        @unique
+  createdAt    DateTime      @default(now())
+  appointments Appointment[]
+  invoices     Invoice[]
+}
+
+model Doctor {
+  id             String        @id @default(uuid())
+  name           String
+  department     String
+  specialization String
+  available      Boolean       @default(true)
+  appointments   Appointment[]
+}
+
+model Appointment {
+  id        String            @id @default(uuid())
+  patientId String
+  doctorId  String
+  date      DateTime
+  time      String
+  status    AppointmentStatus @default(SCHEDULED)
+  createdAt DateTime          @default(now())
+
+  patient Patient @relation(fields: [patientId], references: [id])
+  doctor  Doctor  @relation(fields: [doctorId], references: [id])
+
+  @@unique([doctorId, date, time])
+  @@index([patientId])
+}
+
+model Invoice {
+  id          String        @id @default(uuid())
+  patientId   String
+  amount      Float
+  description String
+  status      InvoiceStatus @default(PENDING)
+  createdAt   DateTime      @default(now())
+
+  patient Patient @relation(fields: [patientId], references: [id])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  action     String
+  resource   String
+  resourceId String
+  timestamp  DateTime @default(now())
+
+  @@index([resource, resourceId])
+}
