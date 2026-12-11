@@ -495,6 +495,287 @@ app.patch("/api/billing/:id/pay", async (req, res) => {
   }
 });
 
+
+// Laboratory: get all lab orders
+app.get("/api/lab-orders", async (_req, res) => {
+  try {
+    const orders = await prisma.labOrder.findMany({
+      include: { patient: true },
+      orderBy: { createdAt: "desc" }
+    });
+
+    res.json({
+      success: true,
+      count: orders.length,
+      data: orders
+    });
+  } catch (err) {
+    console.error(err);
+    error(res, 500, "Could not load laboratory orders");
+  }
+});
+
+// Laboratory: create order
+app.post("/api/lab-orders", async (req, res) => {
+  try {
+    const { patientId, testName, priority } = req.body;
+
+    if (
+      typeof patientId !== "string" ||
+      typeof testName !== "string" ||
+      !testName.trim() ||
+      !["NORMAL", "HIGH", "URGENT"].includes(priority)
+    ) {
+      return error(res, 400, "Invalid laboratory order information");
+    }
+
+    const patient = await prisma.patient.findUnique({
+      where: { id: patientId }
+    });
+
+    if (!patient) return error(res, 404, "Patient not found");
+
+    const order = await prisma.$transaction(async tx => {
+      const created = await tx.labOrder.create({
+        data: {
+          patientId,
+          testName: testName.trim(),
+          priority
+        },
+        include: { patient: true }
+      });
+
+      await tx.auditLog.create({
+        data: {
+          action: "LAB_ORDER_CREATED",
+          resource: "LabOrder",
+          resourceId: created.id
+        }
+      });
+
+      return created;
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Laboratory order created",
+      data: order
+    });
+  } catch (err) {
+    console.error(err);
+    return error(res, 500, "Could not create laboratory order");
+  }
+});
+
+// Laboratory: update order status
+app.patch("/api/lab-orders/:id/status", async (req, res) => {
+  try {
+    const statusMap: Record<string, "PENDING" | "PROCESSING" | "COMPLETED" | "CANCELLED"> = {
+      PENDING: "PENDING",
+      PROCESSING: "PROCESSING",
+      COMPLETED: "COMPLETED",
+      CANCELLED: "CANCELLED"
+    };
+
+    const inputStatus = String(req.body.status ?? "").trim().toUpperCase();
+    const status = statusMap[inputStatus];
+
+    if (!status) return error(res, 400, "Invalid laboratory status");
+
+    const existing = await prisma.labOrder.findUnique({
+      where: { id: req.params.id }
+    });
+
+    if (!existing) return error(res, 404, "Laboratory order not found");
+
+    const order = await prisma.$transaction(async tx => {
+      const updated = await tx.labOrder.update({
+        where: { id: req.params.id },
+        data: { status },
+        include: { patient: true }
+      });
+
+      await tx.auditLog.create({
+        data: {
+          action: "LAB_ORDER_STATUS_UPDATED",
+          resource: "LabOrder",
+          resourceId: updated.id
+        }
+      });
+
+      return updated;
+    });
+
+    return res.json({
+      success: true,
+      message: "Laboratory order updated",
+      data: order
+    });
+  } catch (err) {
+    console.error(err);
+    return error(res, 500, "Could not update laboratory order");
+  }
+});
+
+
+
+
+// Get all encounters
+app.get("/api/encounters", async (_req, res) => {
+  try {
+    const encounters = await prisma.encounter.findMany({
+      include: {
+        patient: true,
+        doctor: true,
+        diagnoses: true,
+        prescriptions: true
+      },
+      orderBy: { createdAt: "desc" }
+    });
+
+    return res.json({
+      success: true,
+      count: encounters.length,
+      data: encounters
+    });
+  } catch (err) {
+    console.error(err);
+    return error(res, 500, "Could not fetch encounters");
+  }
+});
+
+// Create encounter with diagnosis and prescriptions
+app.post("/api/encounters", async (req, res) => {
+  try {
+    const {
+      patientId,
+      doctorId,
+      notes,
+      diagnosis,
+      prescriptions
+    } = req.body;
+
+    if (
+      typeof patientId !== "string" ||
+      typeof doctorId !== "string" ||
+      typeof notes !== "string" ||
+      !notes.trim()
+    ) {
+      return error(res, 400, "Patient, doctor and consultation notes are required");
+    }
+
+    if (diagnosis && typeof diagnosis !== "string") {
+      return error(res, 400, "Invalid diagnosis");
+    }
+
+    if (prescriptions !== undefined && !Array.isArray(prescriptions)) {
+      return error(res, 400, "Prescriptions must be an array");
+    }
+
+    const invalidPrescription = (prescriptions ?? []).some((p: any) =>
+      !p.medicineName?.trim() ||
+      !p.dosage?.trim() ||
+      !p.frequency?.trim() ||
+      !p.duration?.trim()
+    );
+
+    if (invalidPrescription) {
+      return error(res, 400, "All prescription fields are required");
+    }
+
+    const encounter = await prisma.$transaction(async (tx) => {
+      const created = await tx.encounter.create({
+        data: {
+          patientId,
+          doctorId,
+          notes: notes.trim(),
+          diagnoses: diagnosis?.trim()
+            ? {
+                create: [{ diagnosis: diagnosis.trim() }]
+              }
+            : undefined,
+          prescriptions: prescriptions?.length
+            ? {
+                create: prescriptions.map((p: any) => ({
+                  medicineName: p.medicineName.trim(),
+                  dosage: p.dosage.trim(),
+                  frequency: p.frequency.trim(),
+                  duration: p.duration.trim(),
+                  instructions: p.instructions?.trim() || null
+                }))
+              }
+            : undefined
+        },
+        include: {
+          patient: true,
+          doctor: true,
+          diagnoses: true,
+          prescriptions: true
+        }
+      });
+
+      await tx.auditLog.create({
+        data: {
+          action: "ENCOUNTER_CREATED",
+          resource: "Encounter",
+          resourceId: created.id
+        }
+      });
+
+      return created;
+    });
+
+    return res.status(201).json({
+      success: true,
+      message: "Encounter created successfully",
+      data: encounter
+    });
+  } catch (err) {
+    console.error(err);
+    return error(res, 500, "Could not create encounter");
+  }
+});
+
+// Complete encounter
+app.patch("/api/encounters/:id/complete", async (req, res) => {
+  try {
+    const existing = await prisma.encounter.findUnique({
+      where: { id: req.params.id }
+    });
+
+    if (!existing) {
+      return error(res, 404, "Encounter not found");
+    }
+
+    const encounter = await prisma.$transaction(async (tx) => {
+      const updated = await tx.encounter.update({
+        where: { id: req.params.id },
+        data: { status: "COMPLETED" }
+      });
+
+      await tx.auditLog.create({
+        data: {
+          action: "ENCOUNTER_COMPLETED",
+          resource: "Encounter",
+          resourceId: updated.id
+        }
+      });
+
+      return updated;
+    });
+
+    return res.json({
+      success: true,
+      message: "Encounter completed",
+      data: encounter
+    });
+  } catch (err) {
+    console.error(err);
+    return error(res, 500, "Could not complete encounter");
+  }
+});
+
+
 // Audit logs
 app.get("/api/audit-logs", async (_req, res) => {
   try {

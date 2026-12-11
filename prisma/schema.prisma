@@ -28,6 +28,8 @@ model Patient {
   createdAt    DateTime      @default(now())
   appointments Appointment[]
   invoices     Invoice[]
+  labOrders    LabOrder[]
+  encounters   Encounter[]
 }
 
 model Doctor {
@@ -37,6 +39,7 @@ model Doctor {
   specialization String
   available      Boolean       @default(true)
   appointments   Appointment[]
+  encounters     Encounter[]
 }
 
 model Appointment {
@@ -74,4 +77,76 @@ model AuditLog {
   timestamp  DateTime @default(now())
 
   @@index([resource, resourceId])
+}
+
+enum LabOrderStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  CANCELLED
+}
+
+model LabOrder {
+  id        String         @id @default(uuid())
+  patientId String
+  testName  String
+  priority  String         @default("NORMAL")
+  status    LabOrderStatus @default(PENDING)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  patient Patient @relation(fields: [patientId], references: [id])
+
+  @@index([patientId])
+  @@index([status])
+}
+
+enum EncounterStatus {
+  IN_PROGRESS
+  COMPLETED
+}
+
+model Encounter {
+  id        String          @id @default(uuid())
+  patientId String
+  doctorId  String
+  notes     String
+  status    EncounterStatus @default(IN_PROGRESS)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  patient       Patient        @relation(fields: [patientId], references: [id])
+  doctor        Doctor         @relation(fields: [doctorId], references: [id])
+  diagnoses     Diagnosis[]
+  prescriptions Prescription[]
+
+  @@index([patientId])
+  @@index([doctorId])
+}
+
+model Diagnosis {
+  id          String   @id @default(uuid())
+  encounterId String
+  diagnosis   String
+  notes       String?
+  createdAt   DateTime @default(now())
+
+  encounter Encounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+
+  @@index([encounterId])
+}
+
+model Prescription {
+  id           String   @id @default(uuid())
+  encounterId  String
+  medicineName String
+  dosage       String
+  frequency    String
+  duration     String
+  instructions String?
+  createdAt    DateTime @default(now())
+
+  encounter Encounter @relation(fields: [encounterId], references: [id], onDelete: Cascade)
+
+  @@index([encounterId])
 }

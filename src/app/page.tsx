@@ -61,6 +61,37 @@ type AuditLog = {
 };
 
 
+type LabOrder = {
+  id: string;
+  patientId: string;
+  testName: string;
+  priority: string;
+  status: string;
+  createdAt: string;
+  patient?: Patient;
+};
+
+type Encounter = {
+  id: string;
+  patientId: string;
+  doctorId: string;
+  notes: string;
+  status: string;
+  createdAt: string;
+  patient?: Patient;
+  doctor?: Doctor;
+  diagnoses: { id: string; diagnosis: string; notes?: string }[];
+  prescriptions: {
+    id: string;
+    medicineName: string;
+    dosage: string;
+    frequency: string;
+    duration: string;
+    instructions?: string;
+  }[];
+};
+
+
 const nav = [
   ["Overview", "▦"],
   ["Patients", "♙"],
@@ -68,7 +99,8 @@ const nav = [
   ["Appointments", "▣"],
   ["Laboratory", "⚗"],
   ["Billing", "＄"],
-  ["Audit Logs", "◷"]
+  ["Audit Logs", "◷"],
+  ["Encounters", "▤"],
 ] as const;
 
 
@@ -123,6 +155,25 @@ export default function Home() {
   const [invoiceAmount, setInvoiceAmount] = useState("");
   const [invoiceDescription, setInvoiceDescription] = useState("");
 
+  const [labOrders, setLabOrders] = useState<LabOrder[]>([]);
+  const [showLabForm, setShowLabForm] = useState(false);
+  const [labPatient, setLabPatient] = useState("");
+  const [labTestName, setLabTestName] = useState("");
+  const [labPriority, setLabPriority] = useState("NORMAL");
+
+  const [encounters, setEncounters] = useState<Encounter[]>([]);
+  const [showEncounterForm, setShowEncounterForm] = useState(false);
+
+  const [encounterPatient, setEncounterPatient] = useState("");
+  const [encounterDoctor, setEncounterDoctor] = useState("");
+  const [encounterNotes, setEncounterNotes] = useState("");
+  const [encounterDiagnosis, setEncounterDiagnosis] = useState("");
+
+  const [medicineName, setMedicineName] = useState("");
+  const [medicineDosage, setMedicineDosage] = useState("");
+  const [medicineFrequency, setMedicineFrequency] = useState("");
+  const [medicineDuration, setMedicineDuration] = useState("");
+  const [medicineInstructions, setMedicineInstructions] = useState("");
 
   const flash = (message: string) => {
     setNotice(message);
@@ -152,14 +203,16 @@ export default function Home() {
     setApiError("");
 
     try {
-      const [dashboardResult, patientResult, doctorResult, appointmentResult, invoiceResult, auditResult] =
+      const [dashboardResult, patientResult, doctorResult, appointmentResult, invoiceResult, auditResult, labResult, encounterResult] =
         await Promise.all([
           request("/dashboard"),
           request("/patients"),
           request("/doctors"),
           request("/appointments"),
           request("/billing"),
-          request("/audit-logs")
+          request("/audit-logs"),
+          request("/lab-orders"),
+          request("/encounters")
         ]);
 
       setDashboard(dashboardResult.data);
@@ -168,6 +221,8 @@ export default function Home() {
       setAppointments(appointmentResult.data);
       setInvoices(invoiceResult.data);
       setAuditLogs(auditResult.data);
+      setLabOrders(labResult.data);
+      setEncounters(encounterResult.data);
 
       if (!appointmentPatient && patientResult.data.length) {
         setAppointmentPatient(patientResult.data[0].id);
@@ -316,6 +371,104 @@ export default function Home() {
   }
 
 
+  async function addLabOrder(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setSaving(true);
+
+    try {
+      await request("/lab-orders", {
+        method: "POST",
+        body: JSON.stringify({
+          patientId: labPatient,
+          testName: labTestName.trim(),
+          priority: labPriority
+        })
+      });
+
+      await loadData();
+      setLabTestName("");
+      setLabPriority("NORMAL");
+      setShowLabForm(false);
+      flash("Laboratory order created.");
+    } catch (err) {
+      flash(err instanceof Error ? err.message : "Could not create lab order");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function updateLabStatus(id: string, status: string) {
+    try {
+      await request(`/lab-orders/${id}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status })
+      });
+
+      await loadData();
+      flash("Laboratory status updated.");
+    } catch (err) {
+      flash(err instanceof Error ? err.message : "Status update failed");
+    }
+  }
+
+  async function addEncounter(e: React.FormEvent<HTMLFormElement>) {
+  e.preventDefault();
+  setSaving(true);
+
+  try {
+    const prescriptions = medicineName.trim()
+      ? [{
+          medicineName: medicineName.trim(),
+          dosage: medicineDosage.trim(),
+          frequency: medicineFrequency.trim(),
+          duration: medicineDuration.trim(),
+          instructions: medicineInstructions.trim()
+        }]
+      : [];
+
+    await request("/encounters", {
+      method: "POST",
+      body: JSON.stringify({
+        patientId: encounterPatient,
+        doctorId: encounterDoctor,
+        notes: encounterNotes.trim(),
+        diagnosis: encounterDiagnosis.trim(),
+        prescriptions
+      })
+    });
+
+    await loadData();
+
+    setEncounterNotes("");
+    setEncounterDiagnosis("");
+    setMedicineName("");
+    setMedicineDosage("");
+    setMedicineFrequency("");
+    setMedicineDuration("");
+    setMedicineInstructions("");
+    setShowEncounterForm(false);
+
+    flash("Encounter created successfully.");
+  } catch (err) {
+    flash(err instanceof Error ? err.message : "Encounter creation failed");
+  } finally {
+    setSaving(false);
+  }
+}
+
+  async function completeEncounter(id: string) {
+    try {
+      await request(`/encounters/${id}/complete`, {
+        method: "PATCH"
+      });
+
+      await loadData();
+      flash("Encounter marked as completed.");
+    } catch (err) {
+      flash(err instanceof Error ? err.message : "Could not complete encounter");
+    }
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -384,11 +537,25 @@ export default function Home() {
               <button className="button secondary" onClick={loadData}>↻ Refresh</button>
               <button
                 className="button primary"
-                onClick={() => active === "Appointments"
-                  ? setShowAppointmentForm(true)
-                  : setShowPatientForm(true)}
+                onClick={() => {
+                  if (active === "Appointments") {
+                    setShowAppointmentForm(true);
+                  } else if (active === "Encounters") {
+                    setEncounterPatient(patients[0]?.id || "");
+                    setEncounterDoctor(doctors[0]?.id || "");
+                    setShowEncounterForm(true);
+                  } else {
+                    setShowPatientForm(true);
+                  }
+                }}
               >
-                ＋ {active === "Appointments" ? "New appointment" : "Add patient"}
+                 ＋ {
+                      active === "Appointments"
+                        ? "New appointment"
+                        : active === "Encounters"
+                        ? "New encounter"
+                        : "Add patient"
+                    }
               </button>
             </div>
           </div>
@@ -526,12 +693,149 @@ export default function Home() {
             </section>
           )}
 
+          
           {active === "Laboratory" && (
+            <>
+              <section className="stats-grid">
+                <Stat title="Total lab orders" value={labOrders.length}
+                  change="Database" note="all orders" icon="⚗" tone="blue"/>
+                <Stat title="Pending" value={labOrders.filter(o => o.status === "PENDING").length}
+                  change="Database" note="awaiting processing" icon="◷" tone="orange"/>
+                <Stat title="Processing" value={labOrders.filter(o => o.status === "PROCESSING").length}
+                  change="Database" note="in progress" icon="⚕" tone="purple"/>
+                <Stat title="Completed" value={labOrders.filter(o => o.status === "COMPLETED").length}
+                  change="Database" note="completed tests" icon="✓" tone="green"/>
+              </section>
+
+              <section className="panel table-panel">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Laboratory orders</h2>
+                    <p>Manage diagnostic tests and sample processing.</p>
+                  </div>
+                  <button className="button primary" onClick={() => {
+                    setLabPatient(patients[0]?.id || "");
+                    setShowLabForm(true);
+                  }}>
+                    ＋ New lab order
+                  </button>
+                </div>
+
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>ORDER ID</th>
+                        <th>PATIENT</th>
+                        <th>TEST</th>
+                        <th>ORDERED</th>
+                        <th>PRIORITY</th>
+                        <th>STATUS</th>
+                        <th>UPDATE</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {labOrders.map(order => (
+                        <tr key={order.id}>
+                          <td>{order.id.slice(0, 8)}</td>
+                          <td>{order.patient?.name || order.patientId}</td>
+                          <td>{order.testName}</td>
+                          <td>{new Date(order.createdAt).toLocaleDateString()}</td>
+                          <td>{order.priority}</td>
+                          <td>
+                            <Status value={
+                              order.status.charAt(0) + order.status.slice(1).toLowerCase()
+                            }/>
+                          </td>
+                          <td>
+                            <select
+                              value={order.status}
+                              onChange={e => updateLabStatus(order.id, e.target.value)}
+                              aria-label="Update laboratory order status"
+                            >
+                              <option value="PENDING">Pending</option>
+                              <option value="PROCESSING">Processing</option>
+                              <option value="COMPLETED">Completed</option>
+                              <option value="CANCELLED">Cancelled</option>
+                            </select>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  {labOrders.length === 0 && <Empty/>}
+                </div>
+              </section>
+            </>
+          )}
+
+          {active === "Encounters" && (
             <section className="panel table-panel">
-              <div className="panel-heading"><div><h2>Laboratory</h2><p>Laboratory workflow is not connected yet.</p></div></div>
-              <p className="demo-note">This module is a planned extension. No laboratory records are currently stored in the database.</p>
+              <div className="panel-heading">
+                <div>
+                  <h2>Patient consultations</h2>
+                  <p>{encounters.length} consultation records</p>
+                </div>
+
+                <button
+                  className="button primary"
+                  onClick={() => {
+                    setEncounterPatient(patients[0]?.id || "");
+                    setEncounterDoctor(doctors[0]?.id || "");
+                    setShowEncounterForm(true);
+                  }}
+                >
+                  + New encounter
+                </button>
+              </div>
+
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>PATIENT</th>
+                      <th>DOCTOR</th>
+                      <th>DIAGNOSIS</th>
+                      <th>PRESCRIPTIONS</th>
+                      <th>DATE</th>
+                      <th>STATUS / ACTION</th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    {encounters.map(encounter => (
+                      <tr key={encounter.id}>
+                        <td>{encounter.patient?.name || encounter.patientId}</td>
+                        <td>{encounter.doctor?.name || encounter.doctorId}</td>
+                        <td>
+                          {encounter.diagnoses?.map(d => d.diagnosis).join(", ") || "—"}
+                        </td>
+                        <td>
+                          {encounter.prescriptions?.length || 0} medicine(s)
+                        </td>
+                        <td>{new Date(encounter.createdAt).toLocaleDateString()}</td>
+                        <td>
+                          {encounter.status === "COMPLETED" ? (
+                            <Status value="Completed" />
+                          ) : (
+                            <button
+                              className="button secondary"
+                              onClick={() => completeEncounter(encounter.id)}
+                            >
+                              Complete
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                {encounters.length === 0 && <Empty />}
+              </div>
             </section>
           )}
+
 
           {active === "Billing" && (
             <>
@@ -760,6 +1064,177 @@ export default function Home() {
                 className="button primary"
               >
                 {saving ? "Creating..." : "Create invoice"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {showEncounterForm && (
+        <Modal
+          title="New patient consultation"
+          onClose={() => setShowEncounterForm(false)}
+        >
+          <form onSubmit={addEncounter} className="form-grid">
+            <label className="wide">
+              Patient
+              <select
+                required
+                value={encounterPatient}
+                onChange={e => setEncounterPatient(e.target.value)}
+              >
+                {patients.map(p => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="wide">
+              Doctor
+              <select
+                required
+                value={encounterDoctor}
+                onChange={e => setEncounterDoctor(e.target.value)}
+              >
+                {doctors.map(d => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="wide">
+              Consultation notes
+              <textarea
+                required
+                value={encounterNotes}
+                onChange={e => setEncounterNotes(e.target.value)}
+                placeholder="Enter consultation notes"
+              />
+            </label>
+
+            <label className="wide">
+              Diagnosis
+              <input
+                value={encounterDiagnosis}
+                onChange={e => setEncounterDiagnosis(e.target.value)}
+                placeholder="Enter diagnosis (optional)"
+              />
+            </label>
+
+            <div className="wide">
+              <h3>Prescription (optional)</h3>
+            </div>
+
+            <label className="wide">
+              Medicine name
+              <input
+                value={medicineName}
+                onChange={e => setMedicineName(e.target.value)}
+                placeholder="Medicine name"
+              />
+            </label>
+
+            <label>
+              Dosage
+              <input
+                value={medicineDosage}
+                onChange={e => setMedicineDosage(e.target.value)}
+                placeholder="e.g. 500 mg"
+              />
+            </label>
+
+            <label>
+              Frequency
+              <input
+                value={medicineFrequency}
+                onChange={e => setMedicineFrequency(e.target.value)}
+                placeholder="e.g. Twice daily"
+              />
+            </label>
+
+            <label>
+              Duration
+              <input
+                value={medicineDuration}
+                onChange={e => setMedicineDuration(e.target.value)}
+                placeholder="e.g. 5 days"
+              />
+            </label>
+
+            <label className="wide">
+              Instructions
+              <input
+                value={medicineInstructions}
+                onChange={e => setMedicineInstructions(e.target.value)}
+                placeholder="Optional instructions"
+              />
+            </label>
+
+            <div className="form-actions">
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => setShowEncounterForm(false)}
+              >
+                Cancel
+              </button>
+
+              <button
+                disabled={
+                  saving ||
+                  !patients.length ||
+                  !doctors.length ||
+                  (!!medicineName.trim() &&
+                    (!medicineDosage.trim() ||
+                    !medicineFrequency.trim() ||
+                    !medicineDuration.trim()))
+                }
+                className="button primary"
+              >
+                {saving ? "Saving..." : "Save encounter"}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+
+      {showLabForm && (
+        <Modal title="Create laboratory order" onClose={() => setShowLabForm(false)}>
+          <form onSubmit={addLabOrder} className="form-grid">
+            <label className="wide">
+              Select patient
+              <select required value={labPatient}
+                onChange={e => setLabPatient(e.target.value)}>
+                {patients.map(p => (
+                  <option key={p.id} value={p.id}>{p.name}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="wide">
+              Test name
+              <input required value={labTestName}
+                onChange={e => setLabTestName(e.target.value)}
+                placeholder="e.g. Complete Blood Count"/>
+            </label>
+
+            <label className="wide">
+              Priority
+              <select value={labPriority}
+                onChange={e => setLabPriority(e.target.value)}>
+                <option value="NORMAL">Normal</option>
+                <option value="HIGH">High</option>
+                <option value="URGENT">Urgent</option>
+              </select>
+            </label>
+
+            <div className="form-actions">
+              <button type="button" className="button secondary"
+                onClick={() => setShowLabForm(false)}>Cancel</button>
+              <button disabled={saving || patients.length === 0}
+                className="button primary">
+                {saving ? "Creating..." : "Create order"}
               </button>
             </div>
           </form>
